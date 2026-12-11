@@ -105,6 +105,96 @@ if (!gotLock) {
     win.webContents.setZoomFactor(next);
   }
 
+  /* ---------------- 内置 OCR（随软件启动，无需另开服务） ----------------
+     PP-OCRv4 的 ONNX 模型随安装包分发，推理库在主进程内加载：
+     用户不用装 Python，也不用单独启动任何服务；首次识别时惰性初始化，
+     之后常驻复用（实测初始化 + 识别单页约 0.4s）。 */
+  let ocrEngine = null;
+  let ocrLoading = null;
+
+  async function getOcrEngine() {
+    if (ocrEngine) return ocrEngine;
+    if (ocrLoading) return ocrLoading;
+    ocrLoading = (async () => {
+      /* 这个包是纯 ESM，Electron 的 require() 读不了，必须用动态 import */
+      const mod = await import("@gutenye/ocr-node");
+      const Ocr = mod.default || mod.Ocr || mod;
+      ocrEngine = await Ocr.create({ models: ocrModelPaths() });
+      return ocrEngine;
+    })().catch((e) => {
+      ocrLoading = null;      /* 失败不缓存，下次点还能重试 */
+      throw e;
+    });
+    return ocrLoading;
+  }
+
+  /* 模型路径：打包后放在 resources/ocr-models（asar 之外），
+     因为 ONNX 运行时用原生代码直接打开文件，读不了 asar 归档里的路径。 */
+  function ocrModelPaths() {
+    const base = app.isPackaged
+      ? path.join(process.resourcesPath, "ocr-models")
+      : path.join(__dirname, "node_modules", "@gutenye", "ocr-models", "assets");
+    return {
+      detectionPath: path.join(base, "ch_PP-OCRv4_det_infer.onnx"),
+      recognitionPath: path.join(base, "ch_PP-OCRv4_rec_infer.onnx"),
+      dictionaryPath: path.join(base, "ppocr_keys_v1.txt")
+    };
+  }
+
+  /** 四边形 → [x0,y0,x1,y1]；兼容新版 quad 与旧版 frame */
+  function quadBox(t) {
+    const b = t && t.box;
+    if (Array.isArray(b) && b.length) {
+      const xs = b.map((p) => Number(p && p[0])).filter((v) => isFinite(v));
+      const ys = b.map((p) => Number(p && p[1])).filter((v) => isFinite(v));
+      if (xs.length && ys.length) {
+        return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      }
+    }
+    const f = t && t.frame;
+    if (f) {
+      return [f.left || 0, f.top || 0, (f.left || 0) + (f.width || 0), (f.top || 0) + (f.height || 0)];
+    }
+    return [];
+  }
+
+  ipcMain.handle("ocr-image", async (event, payload) => {
+    const dataUrl = payload && payload.dataUrl;
+    if (!dataUrl || typeof dataUrl !== "string") return { ok: false, error: "no-image" };
+    let tmp = "";
+    try {
+      const engine = await getOcrEngine();
+      const b64 = dataUrl.split(",")[1] || "";
+      if (!b64) return { ok: false, error: "invalid-image" };
+      const m = /^data:image\/([a-z0-9+.-]+)/i.exec(dataUrl);
+      let ext = m ? m[1].toLowerCase() : "png";
+      if (ext === "jpeg") ext = "jpg";
+      if (!/^(png|jpg|bmp|webp)$/.test(ext)) ext = "png";
+      tmp = path.join(app.getPath("temp"),
+        "zhipi-ocr-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + "." + ext);
+      fs.writeFileSync(tmp, Buffer.from(b64, "base64"));
+
+      const r = await engine.detect(tmp);
+      const lines = (r.texts || []).map((t) => ({
+        text: String(t.text || ""),
+        score: Number(t.score || t.mean || 0),
+        box: quadBox(t)
+      })).filter((t) => t.text.trim());
+      if (!lines.length) return { ok: false, error: "no-text" };
+
+      return {
+        ok: true,
+        lines,
+        width: r.resizedImageWidth || 0,
+        height: r.resizedImageHeight || 0
+      };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e).slice(0, 240) };
+    } finally {
+      if (tmp) { try { fs.unlinkSync(tmp); } catch (e) { /* 临时文件删不掉不影响结果 */ } }
+    }
+  });
+
   /* ---------------- 一键导出 PDF ----------------
      点击即弹出「保存到」对话框（唯一一步用户操作），选完位置后
      后台隐藏窗口加载报告 HTML → 等排版脚本跑完 → printToPDF

@@ -566,6 +566,13 @@ window.ZP = window.ZP || {};
         "要求 " + minW + "–" + maxW + " 字。" + NL +
         dirTxt + NL +
         "请在不改变情节、人物与叙述视角的前提下，使总字数严格落在 " + minW + "–" + maxW + " 字之间。" + NL +
+        /* 应用文的称呼、祝语、署名、日期是评分点，压缩字数时最容易被并掉 */
+        (function () {
+          var k = ZP.normGenre ? ZP.normGenre(ctx.genre) : String(ctx.genre || "");
+          return (k === "书信日记" || k === "演讲发言")
+            ? "★本文是应用文：称呼、问候语、祝语（此致／敬礼）、署名、日期必须各自独占一行保留，不得合并、不得删除。" + NL
+            : "";
+        })() +
         "★保留原有的 <m1>~<m4> 标记：被标记的片段如果保留，标记必须原样保留；被删掉的片段连同标记一起删。" + NL +
         '输出 JSON：{"title":"标题","paras":["第一段","第二段"]}' + NL +
         "【原文】" + NL + curText;
@@ -1107,6 +1114,11 @@ window.ZP = window.ZP || {};
     }
     if (!src) return null;
 
+    /* 应用文体裁：书信/日记与演讲稿有固定行款，改写与字数校准都要保留 */
+    var gk0 = ZP.normGenre ? ZP.normGenre(ctx.genre) : String(ctx.genre || "");
+    var isLetter = gk0 === "书信日记";
+    var isApplied = isLetter || gk0 === "演讲发言";
+
     var ask = [
       "【任务】把下面这篇" + g.name + ctx.genre + "改写成一篇升格范文。",
       /* 应用文/议论文有固定格式，改写时必须保留格式要素，不能当记叙文处理 */
@@ -1114,11 +1126,31 @@ window.ZP = window.ZP || {};
       "要求：",
       "1) 保留学生的原意、人物与事件，不换题材、不生造情节；",
       "2) 补足细节与五感描写，删掉空泛议论，让画面更具体；",
-      "3) 字数严格落在 " + g.words[0] + "-" + g.words[1] + " 字之间，分 4-6 段；",
+      /* 应用文有固定的行款（称呼、祝语、署名、日期各占一行），
+         套用「4-6 段」会把格式行并进正文，写成普通记叙文的样子 */
+      "3) 字数严格落在 " + g.words[0] + "-" + g.words[1] + " 字之间；" +
+        (isApplied ? "按应用文的行款分行，不要把格式行并进正文；" : "分 4-6 段；"),
       "4) 语言符合" + g.name + "水准，不生硬、不堆砌辞藻；",
       "5) 同时说明本次改写在哪些地方动了手，每条一条要点，为教师讲评提供依据；",
       "6) ★为了让教师一眼看出重点描写方法，在正文中用行内标记标出改写片段（详见下方标记规则）。",
       "",
+      /* 这一段只对书信/日记/演讲稿启用：这三种体裁的格式本身就是评分点，
+         改写时丢了称呼或落款，范文就变成不合格的应用文 */
+      isApplied ? [
+        "【格式保留】本篇是应用文，paras 必须逐行输出，一个格式要素一个元素，不得合并：",
+        isLetter ? "   · 第 1 行：称呼（如「亲爱的妈妈：」），末尾必须有冒号；" : "",
+        isLetter ? "   · 第 2 行：问候语（如「您好！」）另起一行；" : "",
+        isLetter ? "   · 中间：正文，按内容自然分段；" : "",
+        isLetter ? "   · 祝语：「此致」单独一行，「敬礼！」再另起一行；" : "",
+        isLetter ? "   · 末尾两行：署名（如「您的女儿　小雨」）与日期（如「2026年12月10日」）各占一行；" : "",
+        isLetter ? "   · 若原文是日记：第 1 行单独写「日期　星期　天气」，正文另起；" : "",
+        isLetter ? "" : "   · 第 1 行：称呼（如「尊敬的老师、亲爱的同学们：」），末尾有冒号；",
+        isLetter ? "" : "   · 中间：开场、观点与事例、结尾号召，各成一段；",
+        isLetter ? "" : "   · 结尾可用「谢谢大家！」单独一行；",
+        "   · 格式行保持原样，只做语言润色，不得删除、不得并段、不得改写称呼对象；",
+        "   · 这些行不参与 <m1>~<m4> 标记，保持干净。",
+        ""
+      ].filter(Boolean).join(NL) : "",
       "【重点标记规则】正文 paras 里用以下四个标签包裹「本次改写过的、体现某类手法」的片段：",
       "   <m1>…</m1>  动作 / 细节描写（具体的动作、神态、物件细节）",
       "   <m2>…</m2>  感官描写（听觉、触觉、嗅觉、味觉、视觉色彩）",
@@ -1325,7 +1357,217 @@ window.ZP = window.ZP || {};
   }
 
   /* ---------------- 本地 OCR ---------------- */
+  /* OCR 返回的是「视觉行」，不是自然段：长句被折行、段首有缩进。
+     直接按换行切段会把 4 个自然段切成十几段，AI 的段/句批注随之错位
+     （实测 4 段被切成 12 段）。这里按「段首缩进 + 上一行收尾标点 + 行距」
+     把视觉行还原成自然段；有 boxes（[x0,y0,x1,y1]）时优先用几何判断。
+     返回还原后的段落数组，每段内部已把折行接回整句。 */
+  function mergeOcr(lines, boxes) {
+    var raw = (lines || []).map(function (l) {
+      return typeof l === "string" ? l : String((l && (l.text || l.transcription)) || "");
+    });
+    var box = (Array.isArray(boxes) && boxes.length === raw.length) ? boxes : null;
+
+    var TERM = /[。！？；：…!?;:」』）)]$/;
+    var DATE_RE = /^(\d{4}\s*[年.\-\/]\s*\d{1,2}\s*[月.\-\/]\s*\d{1,2}\s*日|\d{1,2}\s*月\s*\d{1,2}\s*日)/;
+    var STAND = /^(此致|敬礼|谢谢大家)/;
+
+    /* 正文字号与左边界：用来判断「段首缩进」和「行距变大」 */
+    var fontH = 0, leftEdge = Infinity;
+    if (box) {
+      var hs = [], xs = [];
+      box.forEach(function (b) {
+        if (!b) return;
+        var h = Math.abs((b[3] != null ? b[3] : 0) - (b[1] != null ? b[1] : 0));
+        if (h > 0) hs.push(h);
+        if (b[0] != null) xs.push(b[0]);
+      });
+      hs.sort(function (a, b) { return a - b; });
+      xs.sort(function (a, b) { return a - b; });
+      fontH = hs.length ? hs[Math.floor(hs.length / 2)] : 0;
+      leftEdge = xs.length ? xs[0] : Infinity;
+    }
+
+    var clean = [];
+    raw.forEach(function (t, i) {
+      var s0 = String(t == null ? "" : t);
+      /* 原始首字符的缩进要保留下来，trim 之后就看不到了 */
+      var indented = /^[\u3000\u0020]+/.test(s0) &&
+        (/^\u3000/.test(s0) || /^ {2,}/.test(s0));
+      var s = s0.replace(/\s+/g, function (m) {
+        /* 只保留全角缩进信息，其余空白压成单个半角空格 */
+        return /[\u3000]/.test(m) ? "\u3000" : " ";
+      }).trim();
+      if (s) clean.push({ t: s, i: i, indented: indented });
+    });
+    if (!clean.length) return [];
+
+    /* 首行是不是标题：短、无收尾标点，且下一行是「段首缩进」——
+       正文若没有标题，第二行通常是首段的折行，是齐头的，不会被误判。 */
+    var firstT = clean[0].t;
+    var secondIndented = false;
+    if (clean.length > 1) {
+      if (box && box[clean[1].i] && fontH > 0) {
+        var sb = box[clean[1].i];
+        secondIndented = !!(sb && sb[0] != null && leftEdge !== Infinity &&
+          (sb[0] - leftEdge) >= fontH * 1.2);
+      } else {
+        secondIndented = !!clean[1].indented;
+      }
+    }
+    var hasTitle = secondIndented && firstT.length <= 26 && !TERM.test(firstT);
+
+    /* 行距阈值要自适应：手写稿行距本来就大，固定阈值会把同段的折行判成新段。
+       取相邻行间距的中位数做基准，超过 1.7 倍才认为是段间距。 */
+    var medGap = 0;
+    if (box && clean.length > 1) {
+      var gaps = [];
+      for (var gi = 1; gi < clean.length; gi++) {
+        var gb = box[clean[gi].i], gpb = box[clean[gi - 1].i];
+        if (gb && gpb && gb[1] != null && gpb[3] != null) {
+          var g = gb[1] - gpb[3];
+          if (g >= 0) gaps.push(g);
+        }
+      }
+      gaps.sort(function (a, b) { return a - b; });
+      medGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
+    }
+    var gapTh = Math.max(fontH * 0.55, medGap * 1.7);
+
+    var paras = [], cur = "";
+    /* 段落 → 原行的字符偏移表：段落里 [start,end) 这几个字来自第 i 行，
+       词级定位要靠它把「第几个字」换算回「哪一行的哪个横向位置」。 */
+    var parasMap = [], curLines = [];
+    clean.forEach(function (row, k) {
+      var s = row.t;
+      var forceNew = false;
+
+      if (k === 0) forceNew = true;                       /* 首行（标题或正文第一句）自成一段 */
+      else if (k === 1 && hasTitle) forceNew = true;      /* 标题之后另起一段 */
+      else {
+        var prev = clean[k - 1].t;
+        if (TERM.test(prev)) forceNew = true;             /* 上一行收尾标点 → 自然段结束 */
+        if (DATE_RE.test(s) || STAND.test(s)) forceNew = true;  /* 日期、此致、敬礼自成一行 */
+        /* 称呼行（顶格、以冒号收尾）：书信「亲爱的妈妈：」、演讲「尊敬的老师：」
+           都要独占一行，否则会粘到上一行的标题后面 */
+        if (s.length <= 26 && /[：:]$/.test(s)) forceNew = true;
+        if (row.indented) forceNew = true;  /* 段首缩进两格 → 新段 */
+        if (box && box[row.i] && fontH > 0) {
+          var b = box[row.i], pb = box[clean[k - 1].i];
+          /* 本行明显缩进（≥1.2 字宽）→ 新段开始 */
+          if (b && b[0] != null && leftEdge !== Infinity && (b[0] - leftEdge) >= fontH * 1.2) {
+            forceNew = true;
+          }
+          /* 与上一行的垂直间距超过自适应阈值 → 段间距 */
+          if (b && pb && b[1] != null && pb[3] != null && (b[1] - pb[3]) > gapTh) {
+            forceNew = true;
+          }
+        }
+      }
+
+      if (forceNew && cur) {
+        paras.push(cur);
+        parasMap.push(curLines);
+        cur = s;
+        curLines = [{ i: row.i, start: 0, end: s.length }];
+      } else if (forceNew) {
+        cur = s;
+        curLines = [{ i: row.i, start: 0, end: s.length }];
+      } else {
+        curLines.push({ i: row.i, start: cur.length, end: cur.length + s.length });
+        cur += s;        /* 中文折行直接相接，不加空格 */
+      }
+    });
+    if (cur) { paras.push(cur); parasMap.push(curLines); }
+
+    return { paras: paras, map: parasMap };
+  }
+
+  /* 只要段落文本（绝大多数调用方用这个） */
+  ZP.mergeOcrLines = function (lines, boxes) {
+    return mergeOcr(lines, boxes).paras;
+  };
+
+  /* 段落 + 行偏移表 + 原行几何：词级定位要用完整结构 */
+  ZP.ocrGeoOf = function (lines, boxes, width, height) {
+    var r = mergeOcr(lines, boxes);
+    return {
+      paras: r.paras,
+      map: r.map,
+      lines: (lines || []).map(function (t, i) {
+        return { text: String(t == null ? "" : t), box: (boxes && boxes[i]) || null };
+      }),
+      width: Number(width) || 0,
+      height: Number(height) || 0
+    };
+  };
+
+  /* 把「段落 + 目标文字」换算成图片上的百分比坐标（词级）。
+     找不到或没有行框时返回 null，调用方保留原有兜底位置。 */
+  ZP.ocrWordBox = function (geo, para, needle) {
+    if (!geo || !geo.map || !geo.lines || !geo.width || !geo.height) return null;
+    var text = (geo.paras || [])[para];
+    if (!text || !needle) return null;
+    var at = text.indexOf(needle);
+    if (at < 0) return null;
+
+    var rows = geo.map[para] || [];
+    var hits = rows.filter(function (l) { return l.end > at && l.start < at + needle.length; });
+    if (!hits.length) return null;
+    var first = hits[0], last = hits[hits.length - 1];
+
+    var lf = geo.lines[first.i], ll = geo.lines[last.i];
+    if (!lf || !ll || !lf.box || !ll.box) return null;
+    var fb = lf.box, lb = ll.box;
+
+    /* 行内横向位置按「字符数占比」估算：中文近似等宽，
+       行框宽度已知，字序号即横向比例（词级误差小于半个字）。 */
+    var flen = Math.max(1, String(lf.text || "").length);
+    var fAt = Math.max(0, at - first.start);
+    var fEnd = Math.min(flen, at + needle.length - first.start);
+    var llen = Math.max(1, String(ll.text || "").length);
+    var lEnd = Math.min(llen, at + needle.length - last.start);
+
+    var x1 = fb[0] + (fAt / flen) * (fb[2] - fb[0]);
+    var x2 = (hits.length === 1)
+      ? fb[0] + (fEnd / flen) * (fb[2] - fb[0])
+      : lb[0] + (lEnd / llen) * (lb[2] - lb[0]);
+
+    var y = (fb[1] + fb[3]) / 2;
+    return {
+      y: Math.max(1, Math.min(99, (y / geo.height) * 100)),
+      x1: Math.max(0, Math.min(100, (x1 / geo.width) * 100)),
+      x2: Math.max(0, Math.min(100, (x2 / geo.width) * 100))
+    };
+  };
+
+
+  /* 内置 OCR 是否可用：安装版由 preload 暴露 ocr 通道，随软件启动即具备 */
+  ZP.hasBuiltinOcr = function () {
+    return !!(typeof window !== "undefined" && window.zhipiDesktop &&
+      typeof window.zhipiDesktop.ocr === "function");
+  };
+
   ZP.ocrImage = async function (dataUrl, onStage) {
+    var mode = (ZP.config && ZP.config.imageMode) || "";
+
+    /* 内置 OCR 优先：模型随安装包分发、主进程内加载，
+       用户既不用装 Python 也不用先起服务。 */
+    if (ZP.hasBuiltinOcr() && mode !== "local") {
+      onStage && onStage("正在识别原稿", 12);
+      var built = await window.zhipiDesktop.ocr({ dataUrl: dataUrl });
+      if (!built || !built.ok) {
+        throw new Error("内置 OCR 识别失败：" +
+          String((built && built.error) || "未知原因").slice(0, 120));
+      }
+      var bl = (built.lines || []).map(function (l) { return String(l.text || ""); });
+      var bb = (built.lines || []).map(function (l) { return l.box || null; });
+      /* 保留行几何：批注拿到段落后，可以换算成扫描件上的真实坐标 */
+      ZP.lastOcrGeo = ZP.ocrGeoOf(bl, bb, built.width, built.height);
+      onStage && onStage("已识别作文文字", 34);
+      return ZP.mergeOcrLines(bl, bb).join("\n");
+    }
+
     var base = (ZP.config.ocr || "").trim().replace(/\/+$/, "");
     if (!base) throw new Error("未配置本地 OCR 地址。");
 
@@ -1344,7 +1586,15 @@ window.ZP = window.ZP || {};
         });
         if (!res.ok) { lastErr = new Error("OCR 服务返回 " + res.status); continue; }
         var j = await res.json();
-        var txt = pickText(j);
+        /* 优先用「行 + 行框」还原自然段：OCR 的换行是版式行，不是段落 */
+        var txt = "";
+        if (Array.isArray(j.lines) && j.lines.length) {
+          txt = ZP.mergeOcrLines(j.lines, j.boxes).join("\n");
+          ZP.lastOcrGeo = ZP.ocrGeoOf(j.lines, j.boxes, j.width, j.height);
+        } else {
+          var flat = pickText(j);
+          if (flat) txt = ZP.mergeOcrLines(String(flat).split(/\r?\n/)).join("\n");
+        }
         if (txt) {
           onStage && onStage("已识别作文文字", 34);
           return txt;

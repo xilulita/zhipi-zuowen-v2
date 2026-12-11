@@ -2,7 +2,8 @@
 智批作文 · 本地 OCR 服务（PaddleOCR）
 ------------------------------------------------------------
 用途：把作文照片在本地识别成文字，图片不出内网。
-接口：POST /ocr   {"image": "<base64 或 dataURL>"}  ->  {"text": "..."}
+接口：POST /ocr   {"image": "<base64 或 dataURL>"}
+                  -> {"text": "...", "lines": [...], "boxes": [[x0,y0,x1,y1], ...], "chars": N}
       GET  /health                                ->  {"ok": true}
 
 启动：
@@ -81,39 +82,68 @@ def decode_image(payload: str) -> Image.Image:
     return img.convert("RGB")
 
 
-def to_lines(result: Any) -> List[str]:
-    """把 PaddleOCR 各种版本的返回结构统一成文本行。"""
-    lines: List[str] = []
-    if not result:
-        return lines
+def poly_to_box(poly: Any) -> List[float]:
+    """四点/多点轮廓 → [x0, y0, x1, y1]；失败返回空。"""
+    try:
+        xs = [float(p[0]) for p in poly]
+        ys = [float(p[1]) for p in poly]
+        return [min(xs), min(ys), max(xs), max(ys)]
+    except Exception:
+        return []
 
-    # 新版本可能返回 [{'rec_texts': [...]}]
+
+def to_items(result: Any) -> List[Dict[str, Any]]:
+    """把 PaddleOCR 各种版本的返回结构统一成 [{text, box}]。
+
+    box 保留每行的外框，前端据此判断「段首缩进」与「段间距」，
+    才能把版式行还原成自然段——只给文本，长句折行会被误当成多个段落。
+    """
+    items: List[Dict[str, Any]] = []
+    if not result:
+        return items
+
+    # 新版：dict 里带 rec_texts / rec_polys
     if isinstance(result, dict):
-        for key in ("rec_texts", "text", "texts"):
+        texts = result.get("rec_texts")
+        polys = result.get("rec_polys") or result.get("dt_polys") or []
+        if isinstance(texts, list) and texts:
+            for i, t in enumerate(texts):
+                box = poly_to_box(polys[i]) if isinstance(polys, (list, tuple)) and i < len(polys) else []
+                items.append({"text": str(t), "box": box})
+            return items
+        for key in ("text", "texts"):
             if isinstance(result.get(key), list):
-                return [str(x) for x in result[key]]
+                return [{"text": str(x), "box": []} for x in result[key]]
         for value in result.values():
-            lines.extend(to_lines(value))
-        return lines
+            items.extend(to_items(value))
+        return items
 
     if isinstance(result, (list, tuple)):
-        # [[ [box, (text, score)], ... ]] 经典结构
+        # 经典结构：[[ [box, (text, score)], ... ]]
         for page in result:
             if page is None:
                 continue
             if isinstance(page, dict):
-                lines.extend(to_lines(page))
+                items.extend(to_items(page))
                 continue
             for item in page:
                 if isinstance(item, (list, tuple)) and len(item) >= 2:
                     second = item[1]
                     if isinstance(second, (list, tuple)) and second:
-                        lines.append(str(second[0]))
+                        txt = str(second[0])
                     elif isinstance(second, str):
-                        lines.append(second)
+                        txt = second
+                    else:
+                        continue
+                    items.append({"text": txt, "box": poly_to_box(item[0])})
                 elif isinstance(item, str):
-                    lines.append(item)
-    return lines
+                    items.append({"text": item, "box": []})
+    return items
+
+
+def to_lines(result: Any) -> List[str]:
+    """只要文本行的旧接口，保留兼容。"""
+    return [it["text"] for it in to_items(result)]
 
 
 def merge_by_columns(lines: List[str]) -> str:
@@ -145,13 +175,15 @@ def ocr(req: OCRRequest) -> Dict[str, Any]:
         # 部分版本不支持 cls 参数
         result = engine.ocr(np.array(img))
 
-    lines = to_lines(result)
+    items = to_items(result)
+    lines = [it["text"] for it in items]
+    boxes = [it["box"] for it in items]
     text = merge_by_columns(lines)
     if not text:
         raise HTTPException(status_code=422, detail="未识别到文字，请检查图片清晰度或换一张")
 
     log.info("识别完成：%d 行 / %d 字", len(lines), len(text.replace("\n", "")))
-    return {"text": text, "lines": lines, "chars": len(text.replace("\n", ""))}
+    return {"text": text, "lines": lines, "boxes": boxes, "chars": len(text.replace("\n", ""))}
 
 
 if __name__ == "__main__":

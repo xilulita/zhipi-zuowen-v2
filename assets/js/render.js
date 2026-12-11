@@ -259,9 +259,26 @@
     var anns = result.annotations || result.annos || [];
     var paras = result.paragraphs || (result.essay && result.essay.paras) || [];
 
+    /* 原稿若为书信／日记／演讲稿，称呼、日期行、署名与日期按规范换行。
+       整组一次判形：称呼在首行、署名在末尾，都要看全篇位置。 */
+    var srcLines = null;
+    if (ZP.appliedFormat) {
+      var gk = result.genre || "";
+      if (!gk && result.meta) {
+        var ms = String(result.meta).split("·");
+        gk = ms.length > 1 ? ms[ms.length - 1].trim() : "";
+      }
+      srcLines = ZP.appliedFormat(gk, paras.map(function (x) {
+        return Array.isArray(x)
+          ? x.map(function (s) { return String((s && s.t) || ""); }).join("")
+          : String(x);
+      }));
+    }
+
     paras.forEach(function (para, pi) {
       var p = document.createElement("p");
       p.dataset.para = pi;
+      if (srcLines && srcLines[pi] && srcLines[pi].cls) p.className = srcLines[pi].cls;
 
       if (Array.isArray(para)) {
         para.forEach(function (sent) {
@@ -1165,6 +1182,12 @@
         return p >= 0 && p < totalPara ? p : -1;
       };
       var p = paraOf(item);
+      /* ★ 已经有 OCR 实测坐标时，纵向位置直接按真实行位置放，
+         不再用「第几段 → 页面百分比」这种估算（估算会让批注条
+         偏离它指的那句话，段落长短不一时尤其明显）。 */
+      if (item && item.boxExact && item.box && isFinite(item.box.y)) {
+        return sp.top + sp.h * Math.max(0.04, Math.min(0.96, item.box.y / 100));
+      }
       if (p >= 0) {
         /* 段落中心：0.5/总段数 会落在两段之间，用 (p+0.5)/totalPara 居中 */
         return sp.top + sp.h * Math.max(0.06, Math.min(0.94, (p + 0.5) / totalPara));
@@ -2050,6 +2073,16 @@
       return;
     }
 
+    /* 整组段落一次判形：称呼在首行、署名日期在末尾，逐段单独算会丢位置 */
+    var fmtGenre = r.genre || "";
+    if (!fmtGenre && r.meta) {
+      var metas = String(r.meta).split("·");
+      fmtGenre = metas.length > 1 ? metas[metas.length - 1].trim() : "";
+    }
+    var pLines = ZP.appliedFormat
+      ? ZP.appliedFormat(fmtGenre, p.paras || [])
+      : (p.paras || []).map(function (t) { return { text: t, cls: "" }; });
+
     var html =
       '<div class="blk">' +
         '<div class="polished-head">' +
@@ -2059,7 +2092,9 @@
         legendHtml(p) +
         '<div class="polished-body">' +
           "<h5>" + esc(p.title || r.title) + "</h5>" +
-          (p.paras || []).map(function (t) { return "<p>" + techBody(t) + "</p>"; }).join("") +
+          pLines.map(function (ln) {
+            return "<p" + (ln.cls ? ' class="' + ln.cls + '"' : "") + ">" + techBody(ln.text) + "</p>";
+          }).join("") +
         "</div>" +
         '<div class="range-note' + (inRange ? "" : " warn") + '">' +
           (inRange ? "字数落在本年级区间内" : "字数偏离本年级要求区间，建议增删细节后重试") +
@@ -2394,6 +2429,8 @@
     adjOf: adjOf,
     hasAdj: hasAdj,
     clearAdj: function (a) { if (a) a.adj = {}; },
+    /* 错别字收窄到词级：批注定位与荧光条都要用 */
+    wordOf: function (text, a) { return narrowTypo(String(text || ""), a); },
     bind: function (state) { S = state; return ZP.Render; },
     essay: essay,
     imageSheet: imageSheet,

@@ -231,6 +231,70 @@ window.ZP = window.ZP || {};
     return m && m.topics ? m.topics[0] : ZP.normGenre(id);
   };
 
+  /* 应用文体裁的逐行版式：书信的称呼顶格、敬礼顶格、署名日期右对齐，
+     日记的首行日期顶格；其余段落仍是首行缩进两格。
+     界面与导出共用这一份判定，避免两边各写一套、改一边漏一边。
+     返回 [{ text, cls }]，cls 可为 "noind"（顶格）/ "sign"（右下角）/
+     "salute-from"（「此致」与「敬礼」之间不留段距），可为空。 */
+  ZP.appliedFormat = function (genre, paras) {
+    var list = (paras || []).map(function (t) {
+      return { text: String(t == null ? "" : t), cls: "" };
+    });
+    if (!list.length) return list;
+
+    var g = ZP.normGenre(genre);
+    /* 判形时去掉 <m1>~<m4> 标记与所有空白（含全角空格），渲染仍用原文 */
+    var plain = function (s) {
+      return String(s || "").replace(/<[^>]+>/g, "").replace(/[\s\u3000]+/g, "").trim();
+    };
+    var DATE_HEAD = /^(\d{4}\s*[年.\-\/]\s*\d{1,2}\s*[月.\-\/]\s*\d{1,2}\s*日|\d{1,2}\s*月\s*\d{1,2}\s*日)/;
+    var WEEK = /(星期|周[一二三四五六日天]|礼拜)/;
+    var WEATHER = /(晴|阴|多云|雨|雪|风|雾|霾)/;
+
+    /* 书信日记是同一体裁，先按首行分家：首行是日期 → 日记 */
+    var isDiary = false;
+    for (var d = 0; d < Math.min(2, list.length); d++) {
+      var dp = plain(list[d].text);
+      if (DATE_HEAD.test(dp) && (WEEK.test(dp) || WEATHER.test(dp) || dp.length <= 26)) {
+        list[d].cls = "noind";
+        isDiary = true;
+        break;
+      }
+    }
+    if (isDiary) return list;
+
+    if (g === "书信日记" || g === "演讲发言") {
+      /* 称呼：首行以冒号收尾（「亲爱的妈妈：」「尊敬的老师、亲爱的同学们：」）→ 顶格 */
+      var head = plain(list[0].text);
+      var colon = head.slice(-1);
+      if (head && (colon === "：" || colon === ":") && head.length <= 48) {
+        list[0].cls = "noind";
+      }
+      /* 祝语：「此致」空两格（默认就是这样），「敬礼！」顶格 */
+      list.forEach(function (it, i) {
+        var p = plain(it.text);
+        if (/^(敬礼|此致敬礼)/.test(p)) it.cls = "noind";
+        else if (/^此致[。！]?$/.test(p)) it.cls = "salute-from";
+      });
+    }
+
+    /* 书信的署名与日期在右下角：末尾是日期，上一行若是短署名一并右对齐 */
+    if (g === "书信日记") {
+      var last = list.length - 1;
+      if (DATE_HEAD.test(plain(list[last].text))) {
+        list[last].cls = "sign";
+        var prev = last - 1;
+        if (prev > 0) {
+          var pp = plain(list[prev].text);
+          /* 署名通常是一行短句，没有句末标点 */
+          if (pp && pp.length <= 26 && !/[。！？；，]/.test(pp)) list[prev].cls = "sign";
+        }
+      }
+    }
+
+    return list;
+  };
+
   ZP.DEFAULT_WEIGHTS = { content: 30, structure: 25, language: 25, norm: 20 };
 
   ZP.PROVIDERS = [

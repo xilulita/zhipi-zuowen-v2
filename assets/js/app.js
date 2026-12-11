@@ -523,7 +523,16 @@
     presetSel.value = savedPreset ? savedPreset.id : "same";
     $("#visionModel").value = cfg.visionModel || "";
     $("#visionBase").value = cfg.visionBase || "";
-    applyOcrMode(cfg.imageMode || "vision", true);
+    /* 内置 OCR 上线后一次性切换：老用户此前存的是 "vision"，
+       若不迁移就永远走不到内置 OCR，等于这个能力对老用户不存在。
+       迁移只做一次，之后用户自己切换的选择会照常保存。 */
+    var wantMode = cfg.imageMode;
+    if (ZP.hasBuiltinOcr() && !cfg.ocrBuiltinMigrated) {
+      if (!wantMode || wantMode === "vision") wantMode = "builtin";
+      ZP.saveConfig({ ocrBuiltinMigrated: true });
+    }
+    /* 没保存过选择时：安装版默认用内置 OCR（无需任何配置），浏览器版退回视觉直读 */
+    applyOcrMode(wantMode || (ZP.hasBuiltinOcr() ? "builtin" : "vision"), true);
 
     function refreshVisionHint() {
       var b = (ZP.config.visionBase || "").trim();
@@ -602,16 +611,25 @@
   }
 
   function applyOcrMode(mode, silent) {
-    ZP.saveConfig({ imageMode: mode === "local" ? "local" : "vision" });
+    /* 三种识别方式：内置 OCR（随软件启动）/ 视觉模型直读 / 外部 OCR 服务 */
+    var m = (mode === "local" || mode === "builtin") ? mode : "vision";
+    ZP.saveConfig({ imageMode: m });
     Array.prototype.forEach.call(document.querySelectorAll("#ocrMode button"), function (b) {
-      b.classList.toggle("active", b.dataset.mode === (mode === "local" ? "local" : "vision"));
+      b.classList.toggle("active", b.dataset.mode === m);
     });
-    $("#ocrLocalBox").hidden = mode !== "local";
-    $("#ocrVisionBox").hidden = mode === "local";
+    $("#ocrLocalBox").hidden = m !== "local";
+    $("#ocrVisionBox").hidden = m !== "vision";
+    var builtinBox = $("#ocrBuiltinBox");
+    if (builtinBox) builtinBox.hidden = m !== "builtin";
     updateOcrState();
     updateVisionState();
-    if (!silent && mode === "vision") {
+    if (!silent && m === "vision") {
       toast("已切换为视觉模型直读：上传图片后直接批改，无需本地 OCR。", "ok");
+    }
+    if (!silent && m === "builtin") {
+      toast(ZP.hasBuiltinOcr()
+        ? "已切换为内置 OCR：随软件启动，无需额外配置。"
+        : "当前版本未内置 OCR 引擎，请改用视觉直读或填写外部服务地址。", "ok");
     }
   }
 
@@ -748,10 +766,15 @@
     var el = $("#ocrState");
     if (!el) return;
     /* 顶部状态只反映「当前正在用哪种方式」，避免与内层状态互相矛盾 */
-    var mode = ZP.config.imageMode === "local" ? "local" : "vision";
-    if (mode === "local") {
+    var raw = ZP.config.imageMode;
+    var mode = (raw === "local" || raw === "builtin") ? raw : "vision";
+    if (mode === "builtin") {
+      var has = ZP.hasBuiltinOcr();
+      el.textContent = has ? "内置 · 随软件启动" : "未内置";
+      el.className = "cfg-state" + (has ? " on" : " bad");
+    } else if (mode === "local") {
       var on = !!(ZP.config.ocr || "").trim();
-      el.textContent = on ? "本地 OCR" : "未填地址";
+      el.textContent = on ? "外部 OCR" : "未填地址";
       el.className = "cfg-state" + (on ? " on" : " bad");
     } else {
       el.textContent = "视觉直读";
@@ -1653,7 +1676,7 @@
     var docIndex = S.activeDoc;
     var ctl = new AbortController();
 
-    var useVision = !!(S.image && ZP.config.imageMode !== "local");
+    var useVision = !!(S.image && ZP.config.imageMode !== "local" && ZP.config.imageMode !== "builtin");
     var hasText = !!(S.text || "").trim();
 
     /* 前置检查：按当前路径给出针对性提示 */
@@ -1664,10 +1687,16 @@
         toast("尚未配置视觉模型，无法读取图片批改。", "err");
         return;
       }
+    } else if (!hasText && S.image && ZP.config.imageMode === "builtin") {
+      if (!ZP.hasBuiltinOcr()) {
+        openAccordion();
+        toast("当前版本未内置 OCR 引擎，请改用「视觉直读」或填写外部服务地址。", "err");
+        return;
+      }
     } else if (!hasText && S.image && ZP.config.imageMode === "local") {
       if (!(ZP.config.ocr || "").trim()) {
         openAccordion();
-        toast("本地 OCR 地址为空，请填写或改为「视觉模型直读」。", "err");
+        toast("外部 OCR 地址为空，请填写或改为「内置 OCR」。", "err");
         return;
       }
     } else if (!hasText && !S.image) {
@@ -1776,6 +1805,8 @@
           text = await ZP.ocrImage(S.image.dataUrl, function (t, p) {
             R.loading(true, t, "请稍候", p);
           });
+          /* 记住这次识别的行几何：批改完成后要换算词级坐标 */
+          doc.ocrGeo = ZP.lastOcrGeo || null;
           S.text = text;
           $("#essayText").value = text;
           $("#textCount").textContent = ZP.countChars(text) + " 字";
@@ -1838,6 +1869,10 @@
        结果必须先写回「发起批改的那一份」，再判断是否还在看它；
        否则会把 A 的批改结果画到当前正在查看的 B 上。 */
     try {
+      /* 词级定位：把批注的句子/错词换算成扫描件上的真实坐标。
+         必须在渲染与存档之前做，否则导出时拿不到坐标。 */
+      attachOcrBoxes(res, doc.ocrGeo);
+
       /* 计时收尾 */
       var elapsed = Date.now() - doc.grading.startedAt;
       res.elapsed = elapsed;
@@ -2151,6 +2186,27 @@
   }
 
   /* ---------------- 演示 / 重置 ---------------- */
+  /* 把批注定位到扫描件上的真实坐标（词级）：
+     段落文本 + 目标文字 → 行框 → 该行的横向比例。
+     成功后写回 a.box 并标记 boxExact，界面与导出都优先用它。 */
+  function attachOcrBoxes(res, geo) {
+    if (!res || !geo || !geo.map || !geo.lines) return;
+    (res.annotations || []).forEach(function (a) {
+      if (!a || typeof a.para !== "number") return;
+      var sent = String(a.sentence || a.quote || "").trim();
+      if (!sent) return;
+      /* 错别字只标出真正错的那个词，否则荧光条会横跨整句 */
+      var target = sent;
+      if (a.type === "red" && ZP.Render && ZP.Render.wordOf) {
+        var w = ZP.Render.wordOf(sent, a);
+        if (w && w.word && w.word.length < sent.length) target = w.word;
+      }
+      var box = ZP.ocrWordBox(geo, a.para, target);
+      if (!box && target !== sent) box = ZP.ocrWordBox(geo, a.para, sent);
+      if (box) { a.box = box; a.boxExact = true; }
+    });
+  }
+
   function loadDemo() {
     /* 演示稿单独成一份，不覆盖用户已上传的作文 */
     if (S.docs.length) syncCurrentDoc();

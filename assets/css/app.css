@@ -87,6 +87,10 @@
 }
 .essay-body{font-family:var(--font-serif);font-size:15.5px;line-height:2.05;color:#26292f;text-align:justify}
 .essay-body p{margin:0 0 .35em;text-indent:2em;position:relative;transition:background .2s}
+/* 原稿是书信／日记／演讲稿时，称呼、日期行、署名与日期按规范换行 */
+.essay-body p.noind{text-indent:0}
+.essay-body p.salute-from{margin-bottom:0}
+.essay-body p.sign{text-indent:0;text-align:right;padding-right:1.6em}
 .essay-body p:last-child{margin-bottom:0}
 .essay-body .sent{position:relative;transition:background-color .22s}
 .essay-body .sent.a-red{background:linear-gradient(180deg,transparent 62%,rgba(207,68,54,.15) 62%)}
@@ -536,6 +540,11 @@
   color:#20232a;margin-bottom:10px;
 }
 .polished-body p{margin:0 0 7px;text-indent:2em}
+/* 应用文体裁：称呼与「敬礼！」顶格、署名日期在右下角、
+   「此致」与「敬礼」之间不留段距，其余段落仍缩进两格 */
+.polished-body p.noind{text-indent:0}
+.polished-body p.salute-from{margin-bottom:0}
+.polished-body p.sign{text-indent:0;text-align:right;padding-right:1.6em}
 .polished-body p:last-child{margin-bottom:0}
 .upmark{background:linear-gradient(180deg,transparent 62%,#e8f4ee 62%);color:#226b50}
 .range-note{font-size:9px;color:#b3a996;margin-top:8px;text-align:center;letter-spacing:.02em}

@@ -6,8 +6,8 @@
 <title>笔墨生香 · AI 批改工作台</title>
 <meta name="description" content="笔墨生香：面向小学高年级与初中的 AI 作文批改工作台，四维评分、双侧批注、升格范文与小练笔。" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src *; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'" />
-<link rel="stylesheet" href="assets/css/base.css?v=v160" />
-<link rel="stylesheet" href="assets/css/app.css?v=v160" />
+<link rel="stylesheet" href="assets/css/base.css?v=v161" />
+<link rel="stylesheet" href="assets/css/app.css?v=v161" />
 </head>
 <body>
 <div class="splash" id="splash" aria-hidden="true">
@@ -196,8 +196,13 @@
             <span class="cfg-state" id="ocrState">视觉直读</span>
           </div>
           <div class="seg seg-full" id="ocrMode">
-            <button type="button" data-mode="vision" class="active">视觉模型直读</button>
-            <button type="button" data-mode="local">本地 OCR</button>
+            <button type="button" data-mode="builtin" class="active">内置 OCR</button>
+            <button type="button" data-mode="vision">视觉直读</button>
+            <button type="button" data-mode="local">外部 OCR</button>
+          </div>
+          <div id="ocrBuiltinBox">
+            <p class="cfg-note">OCR 引擎随软件一起启动，<b>不需要装 Python、也不用另外开服务</b>；
+              图片只在本机识别，不联网。首次识别会多花约 1 秒加载模型。</p>
           </div>
           <div id="ocrLocalBox" hidden>
             <label class="mini-field">
@@ -459,13 +464,13 @@
 
 <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-<script src="assets/js/config.js?v=v160"></script>
-<script src="assets/js/demo.js?v=v160"></script>
-<script src="assets/js/ai.js?v=v160"></script>
-<script src="assets/js/render.js?v=v160"></script>
-<script src="assets/js/report-export.js?v=v160"></script>
-<script src="assets/js/history.js?v=v160"></script>
-<script src="assets/js/notice.js?v=v160"></script>
-<script src="assets/js/app.js?v=v160"></script>
+<script src="assets/js/config.js?v=v161"></script>
+<script src="assets/js/demo.js?v=v161"></script>
+<script src="assets/js/ai.js?v=v161"></script>
+<script src="assets/js/render.js?v=v161"></script>
+<script src="assets/js/report-export.js?v=v161"></script>
+<script src="assets/js/history.js?v=v161"></script>
+<script src="assets/js/notice.js?v=v161"></script>
+<script src="assets/js/app.js?v=v161"></script>
 </body>
 </html>

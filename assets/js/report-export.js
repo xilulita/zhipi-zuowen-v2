@@ -381,6 +381,7 @@
     });
 
     /* 其余批注接着编号（界面顺序：错别字在前，与汇总表一致） */
+    var srcFmt = fmtLines(res, paras);
     var paraHtml = paras.map(function (text, pi) {
       if (pi === skipPara) { paraNos.push([]); return ""; }
       var marks = marksByPara[pi];
@@ -452,7 +453,8 @@
       });
       if (cursor < text.length) html += esc(text.slice(cursor));
       paraNos.push(nos);
-      return '<p data-pi="' + pi + '">' + html + "</p>";
+      var fcls = (srcFmt[pi] && srcFmt[pi].cls) ? ' class="' + srcFmt[pi].cls + '"' : "";
+      return "<p" + fcls + ' data-pi="' + pi + '">' + html + "</p>";
     });   /* 注意：这里保留数组，稍后逐段拼接自己的批注块 */
 
     /* 未能定位到句子的批注：错别字进汇总表（无原句），其余进「整篇批注」 */
@@ -535,6 +537,10 @@
       + ".tsheet .t-body{font-family:'Songti SC',SimSun,serif;font-size:18px;line-height:2.05;"
       +   "color:#26292f;text-align:justify}"
       + ".tsheet .t-body p{margin:0 0 .35em;text-indent:2em}"
+      /* 原稿也是应用文时同样按规范换行，跟润色稿保持一致的版式 */
+      + ".tsheet .t-body p.noind{text-indent:0}"
+      + ".tsheet .t-body p.salute-from{margin-bottom:0}"
+      + ".tsheet .t-body p.sign{text-indent:0;text-align:right;padding-right:1.6em}"
       + ".tsheet .t-body p:last-child{margin-bottom:0}"
       + ".tsent{border-radius:2px;padding:0 1px}"
       + ".tsent.t-red{background:linear-gradient(180deg,transparent 64%,rgba(207,68,54,.18) 64%)}"
@@ -890,6 +896,11 @@
       + ".pol h6{text-align:center;font-size:23px;margin:0 0 14px;font-weight:700;"
       +   "letter-spacing:.05em;line-height:1.6}"
       + ".pol p{margin:0 0 7px;text-indent:2em}"
+      /* 应用文体裁：称呼与「敬礼！」顶格、署名日期在右下角、
+         「此致」与「敬礼」之间不留段距，其余段落仍缩进两格 */
+      + ".pol p.noind{text-indent:0}"
+      + ".pol p.salute-from{margin-bottom:0}"
+      + ".pol p.sign{text-indent:0;text-align:right;padding-right:1.6em}"
       + ".pol p:last-child{margin-bottom:0}"
       /* 错别字汇总：一条一块，原句（宋体）→ 应改为（红），说明在下；
          块级 + break-inside:avoid，跨页时不拆断。 */
@@ -1160,6 +1171,20 @@
       }).join("") + "</ul></div>";
   }
 
+  /* 体裁来自批改结果；旧报告没有 genre 字段时从 meta（「四年级 · 书信日记」）里取 */
+  function genreOf(res) {
+    if (res && res.genre) return res.genre;
+    var m = String((res && res.meta) || "").split("·");
+    return m.length > 1 ? m[m.length - 1].trim() : "";
+  }
+
+  /* 逐段版式：应用文体裁的称呼、祝语、署名、日期按规范排，其余照常缩进 */
+  function fmtLines(res, paras) {
+    var list = paras || [];
+    if (ZP.appliedFormat) return ZP.appliedFormat(genreOf(res), list);
+    return list.map(function (t) { return { text: t, cls: "" }; });
+  }
+
   function polishedPage(res) {
     var pol = res.polished || { paras: [] };
     var paras = pol.paras || [];
@@ -1170,7 +1195,9 @@
       '<div class="blk"><div class="blk-head"><h4>升格范文</h4><i></i></div>' +
         legendHtml(pol) +
         '<div class="pol"><h6>' + esc(pol.title || res.title || "") + "</h6>" +
-          (paras.length ? paras.map(function (t) { return "<p>" + techBody(t) + "</p>"; }).join("")
+          (paras.length ? fmtLines(res, paras).map(function (ln) {
+              return "<p" + (ln.cls ? ' class="' + ln.cls + '"' : "") + ">" + techBody(ln.text) + "</p>";
+            }).join("")
                         : '<p style="text-align:center;color:#a9a293">' +
                           (res.polishFailed === "no_source"
                             ? "本次未生成升格范文：批改未取到原文句子，缺少改写依据。可在稿源文本中粘贴正文后重新批改。"

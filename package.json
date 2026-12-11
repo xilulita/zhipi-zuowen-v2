@@ -1,7 +1,7 @@
 {
   "name": "bimo-shengxiang",
   "productName": "笔墨生香",
-  "version": "1.6.0",
+  "version": "1.7.1",
   "description": "笔墨生香 · AI 作文批改工作台（网页版 + Electron 桌面版）",
   "main": "main.js",
   "author": "笔墨生香",
@@ -30,7 +30,21 @@
       "index.html",
       "assets/**/*",
       "!assets/icon-candidates/**",
-      "!**/__qa_*"
+      "!**/__qa_*",
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**",
+      "node_modules/sharp/**",
+      "node_modules/@img/**"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/@gutenye/ocr-models/assets",
+        "to": "ocr-models"
+      }
     ],
     "win": {
       "target": [
@@ -70,5 +84,8 @@
     "type": "git",
     "url": "git+https://github.com/xilulita/zhipi-zuowen-v2.git"
   },
-  "homepage": "https://github.com/xilulita/zhipi-zuowen-v2#readme"
+  "homepage": "https://github.com/xilulita/zhipi-zuowen-v2#readme",
+  "dependencies": {
+    "@gutenye/ocr-node": "^1.4.9"
+  }
 }
